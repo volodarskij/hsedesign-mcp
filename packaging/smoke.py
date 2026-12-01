@@ -48,11 +48,13 @@ def main():
     args = parser.parse_args()
     directory = args.directory.resolve()
     if sys.platform == "win32":
+        gui = directory / "DEZIIIGN.exe"
         helper = directory / "DEZIIIGN-MCP.exe"
     elif sys.platform == "darwin":
+        gui = directory / "Contents/MacOS/DEZIIIGN"
         helper = directory / "Contents/MacOS/DEZIIIGN-MCP"
     else:
-        helper = directory / "DEZIIIGN"
+        gui = helper = directory / "DEZIIIGN"
     with tempfile.TemporaryDirectory(prefix="hsedesign bundle smoke ") as temp:
         env = {k: v for k, v in os.environ.items() if k not in {"HSEDESIGN_TOKEN", "HSEDESIGN_OAUTH_CLIENT_ID"}}
         env.update(HSEDESIGN_BROWSER_MODE="1", HSEDESIGN_BROWSER_DATA_DIR=str(Path(temp) / "browser"),
@@ -61,6 +63,8 @@ def main():
         asyncio.run(probe(helper, "--serve", {"visual_guide", "search_tags"}, env, temp))
         tools = {"browser_navigate", "browser_snapshot"}
         if args.launch_browser:
+            subprocess.run([str(gui), "--self-test-window"], cwd=temp, env=env, timeout=30, check=True)
+            print("Installer window displayed successfully", flush=True)
             site = Path(temp) / "test-page"
             site.mkdir()
             (site / "index.html").write_text("<h1>DEZIIIGN smoke passed</h1>", encoding="utf-8")

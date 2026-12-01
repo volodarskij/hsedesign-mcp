@@ -149,7 +149,7 @@ def _self_test(resources):
     print(f"DEZIIIGN {version(PACKAGE_NAME)}: OK")
 
 
-def install_window():
+def install_window(*, test_window=False):
     import tkinter as tk
     from tkinter import ttk
 
@@ -242,6 +242,9 @@ def install_window():
     button.pack(anchor="e", side="bottom")
     root.protocol("WM_DELETE_WINDOW", close)
     root.after(100, poll)
+    if test_window:
+        root.wait_visibility(root)
+        root.after_idle(root.destroy)
     root.mainloop()
 
 
@@ -256,6 +259,8 @@ def main(argv=None):
         return run_bundled_browser(resources)
     elif args == ["--self-test"]:
         _self_test(resources)
+    elif args == ["--self-test-window"]:
+        install_window(test_window=True)
     elif not args:
         install_window()
     else:
