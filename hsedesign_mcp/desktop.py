@@ -155,6 +155,8 @@ def install_window(*, test_window=False):
 
     from hsedesign_mcp.browser_setup import bundled_browser_command, data_directory, desktop_environment, manual_login
 
+    if test_window:
+        print("Creating Tk window", file=sys.stderr, flush=True)
     root = tk.Tk()
     root.title("DEZIIIGN для Codex")
     root.minsize(480, 210)
@@ -243,9 +245,26 @@ def install_window(*, test_window=False):
     root.protocol("WM_DELETE_WINDOW", close)
     root.after(100, poll)
     if test_window:
-        root.wait_visibility(root)
-        root.after_idle(root.destroy)
+        print("Tk widgets ready", file=sys.stderr, flush=True)
+        visible = False
+
+        def check_window():
+            nonlocal visible
+            if root.winfo_viewable() and button.winfo_viewable():
+                visible = True
+                root.destroy()
+            else:
+                root.after(100, check_window)
+
+        # Aqua may have already mapped the root by the time its widgets exist.
+        # Inspect the current state from within the normal GUI event loop.
+        root.after(100, check_window)
+        root.after(15000, root.destroy)
     root.mainloop()
+    if test_window:
+        if not visible:
+            raise RuntimeError("The installer window and its primary button did not become visible")
+        print("Installer window visible", file=sys.stderr, flush=True)
 
 
 def main(argv=None):

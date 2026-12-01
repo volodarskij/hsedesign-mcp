@@ -41,6 +41,25 @@ async def probe(helper, mode, expected, env, cwd, page_url=None):
         print(mode, len(names), "tools", flush=True)
 
 
+def check_window(gui, temp, env):
+    report = Path(temp) / "window-test.txt"
+    report_key = "HSEDESIGN_WINDOW_TEST_REPORT"
+    env = {**env, report_key: str(report)}
+    command = [str(gui), "--self-test-window"]
+    if sys.platform == "darwin":
+        command = ["/usr/bin/open", "-n", "-W", "-a", str(gui.parents[2]),
+                   "--env", f"{report_key}={report}", "--args", "--self-test-window"]
+    try:
+        # macOS open reports the Launch Services status. The report below
+        # confirms the result inside the launched process as well.
+        subprocess.run(command, cwd=temp, env=env, timeout=40, check=True)
+    finally:
+        trace = report.read_text(encoding="utf-8") if report.exists() else "GUI entry was never reached"
+        print(trace, flush=True)
+    if "Installer window visible" not in trace.splitlines():
+        raise RuntimeError("Installer did not confirm that its window was visible")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
@@ -63,8 +82,7 @@ def main():
         asyncio.run(probe(helper, "--serve", {"visual_guide", "search_tags"}, env, temp))
         tools = {"browser_navigate", "browser_snapshot"}
         if args.launch_browser:
-            subprocess.run([str(gui), "--self-test-window"], cwd=temp, env=env, timeout=30, check=True)
-            print("Installer window displayed successfully", flush=True)
+            check_window(gui, temp, env)
             site = Path(temp) / "test-page"
             site.mkdir()
             (site / "index.html").write_text("<h1>DEZIIIGN smoke passed</h1>", encoding="utf-8")
