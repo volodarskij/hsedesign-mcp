@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hsedesign-portfolio-mcp"
-version = "0.1.1"
+version = "0.2.0"
 description = "Local MCP server for composing HSE Design portfolio drafts"
 requires-python = ">=3.10"
 dependencies = ["mcp>=1.26,<2", "pydantic>=2.7,<3"]

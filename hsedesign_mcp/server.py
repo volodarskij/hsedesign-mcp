@@ -21,7 +21,13 @@ from .site import Site
 from .upload import upload_image_file
 
 
+BROWSER_MODE = os.environ.get("HSEDESIGN_BROWSER_MODE") == "1"
 mcp = FastMCP("HSE Design Portfolio", instructions=(
+    "Для поиска и композиции используй каталог и visual_guide. Для своих черновиков, загрузки "
+    "изображений и сохранения правок работай через интерфейс deziiign.com инструментами "
+    "hsedesign-browser. Если вход истёк, попроси пользователя повторить setup-mcp.py --browser. "
+    "Проверяй изменения в превью."
+    if BROWSER_MODE else
     "Для сборки портфолио прочитай visual_guide и изучи материал автора. Используй ссылку на его "
     "черновик или create_draft для нового проекта. upload_image принимает путь относительно папки "
     "материалов. Передай результат в media блока. Вызови compose_chapter сначала для плана, "
@@ -66,7 +72,7 @@ def project_id(ref: str) -> str:
 
 
 def _site():
-    return Site(access_token())
+    return Site(None if BROWSER_MODE else access_token())
 
 
 def _state():
@@ -149,7 +155,10 @@ def list_my_projects(status: Literal[0, 1] = 0, page: int = 1, limit: int = 10) 
     return discovery.list_my_projects(_site(), status, page, limit)
 
 
-@mcp.tool(annotations=READ)
+@mcp.tool(annotations=READ, description=(
+    "Прочитать карточку и блоки публичного портфолио. Свои черновики открывай через hsedesign-browser."
+    if BROWSER_MODE else None
+))
 def inspect_project(project: str, offset: Annotated[int, Field(ge=0)] = 0,
                     limit: Annotated[int, Field(ge=1, le=100)] = 20) -> dict[str, object]:
     """Открыть публичное портфолио или свой черновик. Вернуть карточку и страницу блоков с ключами для правки."""
@@ -218,6 +227,9 @@ def set_cover(project: str, media: Media, cover_revision: str) -> dict[str, obje
 
 
 def main():
+    if BROWSER_MODE:
+        for name in ("list_my_projects", "create_draft", "upload_image", "compose_chapter", "set_cover"):
+            mcp.remove_tool(name)
     mcp.run(transport="stdio")
 
 

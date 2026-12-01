@@ -26,11 +26,20 @@ class SetupTests(unittest.TestCase):
             setup.configure('codex', '/mcp', Path('/materials'), 'registered-cli')
         browser.assert_called_once_with('registered-cli', setup.SCOPE, verify=setup.account_id)
 
-    def test_missing_client_asks_for_configuration_without_registering(self):
+    def test_first_run_uses_the_browser_without_a_client_id(self):
         with patch.object(setup, 'access_token', return_value=None), \
-             patch.object(setup.subprocess, 'run') as command, \
-             self.assertRaisesRegex(ValueError, 'HSEDESIGN_OAUTH_CLIENT_ID'):
+             patch.object(setup, 'configure_browser') as browser, \
+             patch.object(setup.subprocess, 'run') as command:
             setup.configure('codex', '/mcp', Path('/materials'), None)
+        browser.assert_called_once_with('codex')
+        self.assertIn('HSEDESIGN_BROWSER_MODE=1', command.call_args.args[0])
+
+    def test_cancelled_browser_setup_preserves_native_configuration(self):
+        with patch.object(setup, 'access_token') as token, \
+             patch.object(setup, 'configure_browser', side_effect=ValueError("Вход отменён")), \
+             patch.object(setup.subprocess, 'run') as command, self.assertRaises(ValueError):
+            setup.configure('codex', '/mcp', Path('/materials'), 'existing-cli', browser_mode=True)
+        token.assert_not_called()
         command.assert_not_called()
 
     def test_skip_login_does_not_read_or_write_credentials(self):
