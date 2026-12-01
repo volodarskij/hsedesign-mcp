@@ -55,7 +55,8 @@ def main():
         helper = directory / "DEZIIIGN"
     with tempfile.TemporaryDirectory(prefix="hsedesign bundle smoke ") as temp:
         env = {k: v for k, v in os.environ.items() if k not in {"HSEDESIGN_TOKEN", "HSEDESIGN_OAUTH_CLIENT_ID"}}
-        env.update(HSEDESIGN_BROWSER_MODE="1", HSEDESIGN_BROWSER_DATA_DIR=str(Path(temp) / "browser"))
+        env.update(HSEDESIGN_BROWSER_MODE="1", HSEDESIGN_BROWSER_DATA_DIR=str(Path(temp) / "browser"),
+                   XDG_CONFIG_HOME=str(Path(temp) / "config"), XDG_CACHE_HOME=str(Path(temp) / "cache"))
         subprocess.run([str(helper), "--self-test"], cwd=temp, env=env, timeout=120, check=True)
         asyncio.run(probe(helper, "--serve", {"visual_guide", "search_tags"}, env, temp))
         tools = {"browser_navigate", "browser_snapshot"}
