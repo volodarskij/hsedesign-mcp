@@ -5,38 +5,27 @@
 - [Полная спецификация API и инструментов MCP](DEZIIIGN_API_FINAL.md)
 - [Иллюстрированный гайд по сборке лонгрида](hsedesign_mcp/visual-guide.md)
 
-## Установка в Codex
+## Быстрая настройка Codex
 
-Нужны Python 3.10+ и установленный Codex CLI. Распакуйте ZIP, откройте в терминале папку `hsedesign-mcp` и укажите абсолютный путь к своей папке с изображениями. Для поиска и чтения без загрузок параметр `--env` можно опустить.
-
-### macOS и Linux
+Нужны Python 3.10+ и Codex CLI. Распакуйте ZIP и в папке MCP запустите установщик, указав свой путь к материалам.
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install .
-codex mcp add hsedesign --env "HSEDESIGN_MEDIA_ROOT=/absolute/path/to/portfolio" -- "$PWD/.venv/bin/hsedesign-mcp"
-codex mcp get hsedesign
+python3 setup-mcp.py --media-root "/absolute/path/to/portfolio"
 ```
 
-### Windows PowerShell
+В Windows PowerShell используйте `py -3 setup-mcp.py --media-root "C:\path\to\portfolio"`. Установщик создаёт локальное окружение, устанавливает сервер и регистрирует его в Codex. Если пропустить `--media-root`, используется текущий каталог. После настройки откройте новую сессию Codex и вызовите `visual_guide` сервера `hsedesign`.
 
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .
-codex mcp add hsedesign --env "HSEDESIGN_MEDIA_ROOT=C:\path\to\portfolio" -- "$PWD\.venv\Scripts\hsedesign-mcp.exe"
-codex mcp get hsedesign
+### Вход для своих черновиков
+
+Установщик проверяет сохранённый вход через DEZIIIGN. Для первого браузерного входа укажите публичный OAuth `client_id`, зарегистрированный DEZIIIGN для Device Flow. Его можно передать параметром `--client-id` или переменной `HSEDESIGN_OAUTH_CLIENT_ID`.
+
+```sh
+python3 setup-mcp.py --client-id YOUR_REGISTERED_CLIENT_ID --media-root "/absolute/path/to/portfolio"
 ```
 
-Откройте новую сессию Codex и попросите «Вызови `visual_guide` сервера `hsedesign`». В другом локальном MCP-клиенте выберите транспорт stdio и укажите тот же абсолютный путь к исполняемому файлу и переменную окружения.
+В открывшемся браузере войдите через ВШЭ, если эта кнопка доступна для клиента. Если страница запросит одноразовый код, возьмите его из терминала. Установщик подтвердит пользователя, сохранит сеанс и подключит MCP. Пока у проекта нет собственного зарегистрированного `client_id`, для первого входа можно использовать `--token` и ввести действующий DEZIIIGN access token в скрытом приглашении. Для настройки без проверки входа есть `--skip-login`. Публичный поиск доступен без авторизации.
 
-## Вход для работы со своими черновиками
-
-Для публичного поиска вход не нужен. Для создания и правок используйте свою учётную запись DEZIIIGN и её действующий пользовательский access token. Введите его в скрытом приглашении команды `hsedesign-auth` без префикса `Bearer`.
-
-- macOS и Linux: `.venv/bin/hsedesign-auth`
-- Windows: `.\.venv\Scripts\hsedesign-auth.exe`
-
-Команда сохраняет вход локально. После истечения вручную введённого токена запустите её повторно. При наличии зарегистрированного public OAuth client DEZIIIGN с разрешённым device flow можно вызвать ту же команду с `--client-id YOUR_REGISTERED_CLIENT_ID` и при необходимости с `--scope "SCOPES"`. Для менеджера секретов сервер также читает `HSEDESIGN_TOKEN` из окружения процесса.
+Вход хранится локально в `~/.config/hsedesign-mcp/token`. Если DEZIIIGN выдал refresh token, клиент обновляет сеанс автоматически. Для сохранения токена отдельно доступна команда `hsedesign-auth`. [Метаданные службы входа DEZIIIGN](https://auth.mediiia.ru/.well-known/openid-configuration)
 
 ## Как агент собирает главу
 

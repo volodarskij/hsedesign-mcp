@@ -6,6 +6,7 @@ import os
 import sqlite3
 import tempfile
 import time
+import webbrowser
 from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.error import HTTPError
@@ -55,7 +56,10 @@ def _oauth(endpoint, fields):
             raise RuntimeError(f"Сервис входа вернул HTTP {error.code}.") from None
         response = error
     with response:
-        result = json.load(response)
+        try:
+            result = json.load(response)
+        except ValueError:
+            raise RuntimeError(f"Сервис входа вернул ответ без JSON (HTTP {response.status}).") from None
     if not isinstance(result, dict):
         raise RuntimeError("Неожиданный ответ сервиса входа.")
     return result
@@ -94,17 +98,35 @@ def access_token():
         return value["access_token"]
 
 
-def device_login(client, scope):
+def _browser_url(value):
+    if not isinstance(value, str):
+        return None
+    expected = urlsplit(ISSUER)
+    parsed = urlsplit(value)
+    if parsed.scheme == expected.scheme and parsed.netloc == expected.netloc:
+        return value
+    return None
+
+
+def device_login(client, scope, *, verify=None):
     fields = {"client_id": client}
     if scope:
         fields["scope"] = scope
     result = _oauth("deviceauthorization", fields)
-    url = result.get("verification_uri")
-    if not isinstance(url, str) or urlsplit(url).scheme != "https" or not result.get("user_code") or not result.get("device_code"):
+    if result.get("error") in ("unauthorized_client", "invalid_client"):
+        raise ValueError("DEZIIIGN не разрешил Device Flow этому OAuth-клиенту.")
+    url = _browser_url(result.get("verification_uri"))
+    if not url or not result.get("user_code") or not result.get("device_code"):
         raise ValueError("Провайдер не начал вход. Проверьте client_id, разрешённый device flow и scope.")
     deadline = time.monotonic() + int(result["expires_in"])
     interval = max(1, int(result.get("interval", 5)))
-    print(f"Откройте {url} и введите одноразовый код {result['user_code']}.", flush=True)
+    complete_url = _browser_url(result.get("verification_uri_complete"))
+    print(f"Войдите на странице DEZIIIGN. Если браузер не открылся, перейдите на {url}. "
+          f"Код при запросе: {result['user_code']}.", flush=True)
+    try:
+        webbrowser.open(complete_url or url)
+    except (OSError, webbrowser.Error):
+        pass
     while time.monotonic() + interval < deadline:
         time.sleep(interval)
         reply = _oauth("token", {"grant_type": "urn:ietf:params:oauth:grant-type:device_code",
@@ -115,10 +137,22 @@ def device_login(client, scope):
             interval += 5
             continue
         record = _record(reply, client)
+        if verify is not None:
+            verify(record["access_token"])
         with _credential_lock():
             _store(record)
         return
     raise ValueError("Срок действия кода истёк. Начните вход заново.")
+
+
+def token_login(*, verify=None):
+    token = getpass.getpass("Вставьте свой действующий access token DEZIIIGN (ввод скрыт): ").strip()
+    if not token or not token.isascii() or any(ord(c) <= 32 or ord(c) == 127 for c in token):
+        raise ValueError("Требуется одно значение access token без префикса Bearer.")
+    if verify is not None:
+        verify(token)
+    with _credential_lock():
+        _store(token)
 
 
 def main():
@@ -132,11 +166,7 @@ def main():
         else:
             if args.scope:
                 parser.error("--scope используется вместе с --client-id")
-            token = getpass.getpass("Вставьте свой действующий access token DEZIIIGN (ввод скрыт): ").strip()
-            if not token or not token.isascii() or any(ord(c) <= 32 or ord(c) == 127 for c in token):
-                raise ValueError("Требуется одно значение access token без префикса Bearer.")
-            with _credential_lock():
-                _store(token)
+            token_login()
     except (ValueError, OSError, RuntimeError) as exc:
         raise SystemExit(str(exc)) from None
     print("Вход сохранён. MCP прочитает токен при следующем запросе.")
