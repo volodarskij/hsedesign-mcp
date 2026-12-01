@@ -81,6 +81,42 @@ def browser_command(profile):
             "--executable-path", browser_executable(), "--user-data-dir", str(profile), "--no-webmcp"]
 
 
+def bundled_browser_command(resources_dir: Path, profile: Path) -> list[str]:
+    resources_dir = resources_dir.resolve()
+    node = resources_dir / ("node.exe" if os.name == "nt" else "node")
+    entry = resources_dir / "node_modules/@playwright/mcp/cli.js"
+    if not node.is_file() or not entry.is_file():
+        raise ValueError("В сборке отсутствует браузерный MCP. Распакуйте приложение целиком.")
+    marker = resources_dir / "browser-path.txt"
+    if marker.is_file():
+        browser = (resources_dir / marker.read_text(encoding="utf-8").strip()).resolve()
+        if not browser.is_relative_to(resources_dir) or not browser.is_file():
+            raise ValueError("В сборке отсутствует браузер. Распакуйте приложение целиком.")
+    else:
+        browser = browser_executable()
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return [str(node), str(entry), "--executable-path", str(browser),
+            "--user-data-dir", str(profile), "--no-webmcp"]
+
+
+def run_bundled_browser(resources_dir: Path) -> int:
+    """Run the bundled MCP on the caller's stdio pipes, without a shell or npm."""
+    command = bundled_browser_command(resources_dir, data_directory() / "profile")
+    env = os.environ.copy()
+    if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+        # The bootloader prepends its Python library directory. The independent
+        # Node/Chromium processes need the system's original dynamic library path.
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        if original is None:
+            env.pop("LD_LIBRARY_PATH", None)
+        else:
+            env["LD_LIBRARY_PATH"] = original
+    if os.name == "nt":
+        return subprocess.run(command, env=env, stdin=sys.stdin, stdout=sys.stdout,
+                              stderr=sys.stderr, creationflags=subprocess.CREATE_NO_WINDOW).returncode
+    os.execve(command[0], command, env)
+
+
 def desktop_environment():
     # stdio clients use a short allowlist. Pass the GUI session and Node search path to the child.
     keys = ("PATH", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY",
@@ -89,14 +125,27 @@ def desktop_environment():
     return {key: os.environ[key] for key in keys if key in os.environ}
 
 
-async def manual_login(command, environment):
-    print("В окне DEZIIIGN нажмите «Вход», выберите ВШЭ и войдите. "
-          "Откройте меню своего аккаунта или настройки профиля. Пароль вводится на сайте.", flush=True)
+def _show_message(message):
+    print(message, flush=True)
+
+
+def _confirm_in_terminal(message):
+    return not input(message + " Нажмите Enter для проверки или q для отмены: ").strip()
+
+
+async def manual_login(command, environment, *, confirm=None, notify=None):
+    """Use optional GUI callbacks; confirmation runs outside the MCP event loop."""
+    if confirm is None:
+        confirm = _confirm_in_terminal
+    if notify is None:
+        notify = _show_message
+    notify("В окне DEZIIIGN нажмите «Вход», выберите ВШЭ и войдите. "
+          "Откройте меню своего аккаунта или настройки профиля. Пароль вводится на сайте.")
     # Discard browser logs and transient setup artifacts, including auth redirects.
     with tempfile.TemporaryDirectory(prefix="hsedesign-login-") as outputs, open(os.devnull, "w") as log:
         server = StdioServerParameters(command=command[0],
             args=[*command[1:], "--snapshot-mode", "none", "--output-dir", outputs], env=environment)
-        error_message = "Не удалось открыть браузер через Playwright MCP. Проверьте npm, доступ к реестру и рабочий стол."
+        error_message = "Не удалось открыть окно DEZIIIGN. Закройте другие окна этого профиля и проверьте подключение к интернету."
         try:
             async with stdio_client(server, errlog=log) as streams:
                 async with ClientSession(*streams, read_timeout_seconds=timedelta(seconds=120)) as session:
@@ -106,9 +155,9 @@ async def manual_login(command, environment):
                         raise RuntimeError(error_message)
                     while True:
                         error_message = "Настройка браузера отменена."
-                        answer = await asyncio.to_thread(input,
-                            "Когда видно «Выход», «Выйти» или «Редактировать профиль», оставьте меню открытым и нажмите Enter. Для отмены введите q: ")
-                        if answer.strip():
+                        confirmed = await asyncio.to_thread(confirm,
+                            "Когда видно «Выход», «Выйти» или «Редактировать профиль», оставьте меню открытым и подтвердите вход.")
+                        if not confirmed:
                             raise ValueError("Настройка отменена.")
                         error_message = "Вход не подтверждён. Откройте меню своего аккаунта на deziiign.com и повторите проверку."
                         check = await session.call_tool("browser_evaluate", {"function": RETURNED_TO_SITE})
@@ -116,7 +165,7 @@ async def manual_login(command, environment):
                             re.search(r"(?m)^### Result\s*\ntrue\s*(?:\n|$)", getattr(item, "text", ""))
                             for item in check.content
                         ):
-                            print(error_message, flush=True)
+                            notify(error_message)
                             continue
                         break
                     closed = await session.call_tool("browser_close", {})

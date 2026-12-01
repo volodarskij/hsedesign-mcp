@@ -43,6 +43,59 @@ class BrowserSetupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "отменена"):
             self.run_login("### Result\ntrue\n", answer="q")
 
+    def test_gui_login_can_use_callbacks_without_a_terminal(self):
+        class FakeSession:
+            async def initialize(self):
+                pass
+
+            async def call_tool(self, name, params):
+                value = "### Result\ntrue" if name == "browser_evaluate" else ""
+                return SimpleNamespace(isError=False, content=[SimpleNamespace(text=value)])
+
+        @asynccontextmanager
+        async def streams(*args, **kwargs):
+            yield None, None
+
+        @asynccontextmanager
+        async def session(*args, **kwargs):
+            yield FakeSession()
+
+        prompts = []
+        notices = []
+        with patch.object(setup, "stdio_client", streams), patch.object(setup, "ClientSession", session), \
+             patch("builtins.input", side_effect=AssertionError), patch("builtins.print", side_effect=AssertionError):
+            asyncio.run(setup.manual_login(["node"], {},
+                        confirm=lambda msg: prompts.append(msg) is None, notify=notices.append))
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("ВШЭ", notices[0])
+
+    def test_bundle_uses_its_own_node_and_browser(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp) / "bundle with spaces"
+            node = bundle / ("node.exe" if setup.os.name == "nt" else "node")
+            mcp = bundle / "node_modules/@playwright/mcp/cli.js"
+            browser = bundle / "browser/Chrome.bin"
+            mcp.parent.mkdir(parents=True)
+            browser.parent.mkdir()
+            node.touch()
+            browser.touch()
+            mcp.touch()
+            (bundle / "browser-path.txt").write_text("browser/Chrome.bin\n")
+            profile = Path(temp) / "data/profile"
+            with patch.object(setup, "browser_executable", side_effect=AssertionError):
+                command = setup.bundled_browser_command(bundle, profile)
+            self.assertEqual(command[:2], [str(node), str(mcp)])
+            self.assertEqual(command[command.index("--executable-path") + 1], str(browser))
+            self.assertEqual(command[command.index("--user-data-dir") + 1], str(profile))
+            self.assertTrue(profile.is_dir())
+
+    def test_incomplete_bundle_fails_before_profile_creation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with self.assertRaisesRegex(ValueError, "сборк"):
+                setup.bundled_browser_command(root, root / "profile")
+            self.assertFalse((root / "profile").exists())
+
     def test_windows_launch_does_not_use_shell_for_npx_cmd(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

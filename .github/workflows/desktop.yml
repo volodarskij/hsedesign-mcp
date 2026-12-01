@@ -1,0 +1,75 @@
+name: Desktop distributions
+
+on:
+  push:
+    branches: ['codex/desktop-package']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: Linux-x64
+          - runner: windows-2022
+            target: Windows-x64
+          - runner: macos-15
+            target: macOS-arm64
+          - runner: macos-15-intel
+            target: macOS-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build dependencies
+        run: python -m pip install . "pyinstaller>=6.15,<7" tomlkit
+      - name: Build and exercise the packaged application
+        run: python packaging/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/releases/HSDesignMCP-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish all native installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd assets
+          files=(HSDesignMCP-Windows-x64.exe HSDesignMCP-macOS-arm64.dmg HSDesignMCP-macOS-x64.dmg HSDesignMCP-Linux-x64.tar.gz)
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title "DEZIIIGN MCP $TAG" --notes "Скачайте файл для своей ОС и откройте DEZIIIGN. Учётные данные вводятся в браузере на сайте ВШЭ."
+          fi
+          gh release upload "$TAG" --repo "$REPO" --clobber "${files[@]}" SHA256SUMS.txt
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
