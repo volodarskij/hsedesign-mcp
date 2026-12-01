@@ -27,6 +27,12 @@ RETURNED_TO_SITE = r"""() => {
 
 
 def data_directory():
+    override = os.environ.get("HSEDESIGN_BROWSER_DATA_DIR")
+    if override:
+        base = Path(override)
+        if not base.is_absolute():
+            raise ValueError("HSEDESIGN_BROWSER_DATA_DIR должен содержать абсолютный путь.")
+        return base
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
     elif sys.platform == "darwin":
@@ -56,7 +62,7 @@ def browser_executable():
         for path in paths:
             if (root / path).is_file():
                 return str(root / path)
-    raise ValueError("Установите Google Chrome, Chromium или Microsoft Edge и повторите настройку.")
+    return None
 
 
 def npx_command(node, npx, platform):
@@ -77,31 +83,14 @@ def browser_command(profile):
     match = re.match(r"^v(\d+)\.", version)
     if not match or int(match.group(1)) < 20:
         raise ValueError("Для браузерного входа требуется Node.js 20 или новее.")
+    browser = browser_executable()
+    if not browser:
+        raise ValueError("Установите Google Chrome, Chromium или Microsoft Edge и повторите настройку.")
     return [*npx_command(node, npx, sys.platform), "--yes", f"@playwright/mcp@{PLAYWRIGHT_MCP_VERSION}",
-            "--executable-path", browser_executable(), "--user-data-dir", str(profile), "--no-webmcp"]
+            "--executable-path", browser, "--user-data-dir", str(profile), "--no-webmcp"]
 
 
-def bundled_browser_command(resources_dir: Path, profile: Path) -> list[str]:
-    resources_dir = resources_dir.resolve()
-    node = resources_dir / ("node.exe" if os.name == "nt" else "node")
-    entry = resources_dir / "node_modules/@playwright/mcp/cli.js"
-    if not node.is_file() or not entry.is_file():
-        raise ValueError("В сборке отсутствует браузерный MCP. Распакуйте приложение целиком.")
-    marker = resources_dir / "browser-path.txt"
-    if marker.is_file():
-        browser = (resources_dir / marker.read_text(encoding="utf-8").strip()).resolve()
-        if not browser.is_relative_to(resources_dir) or not browser.is_file():
-            raise ValueError("В сборке отсутствует браузер. Распакуйте приложение целиком.")
-    else:
-        browser = browser_executable()
-    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return [str(node), str(entry), "--executable-path", str(browser),
-            "--user-data-dir", str(profile), "--no-webmcp"]
-
-
-def run_bundled_browser(resources_dir: Path) -> int:
-    """Run the bundled MCP on the caller's stdio pipes, without a shell or npm."""
-    command = bundled_browser_command(resources_dir, data_directory() / "profile")
+def _browser_environment():
     env = os.environ.copy()
     if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
         # The bootloader prepends its Python library directory. The independent
@@ -111,6 +100,52 @@ def run_bundled_browser(resources_dir: Path) -> int:
             env.pop("LD_LIBRARY_PATH", None)
         else:
             env["LD_LIBRARY_PATH"] = original
+    return env
+
+
+def _managed_browser(node, package, cache, notify):
+    cli = package / "cli.js"
+    if not cli.is_file():
+        raise ValueError("В сборке отсутствует установщик браузера. Распакуйте приложение целиком.")
+    env = _browser_environment()
+    env["PLAYWRIGHT_BROWSERS_PATH"] = str(cache)
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    # Ask this exact Playwright version where it expects full Chromium for this platform.
+    script = "process.stdout.write(require(process.argv[1]).chromium.executablePath())"
+    result = subprocess.run([str(node), "-e", script, str(package)], env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, encoding="utf-8", creationflags=flags)
+    if result.returncode or not result.stdout.strip():
+        raise RuntimeError("Установщик браузера не запустился. Распакуйте приложение целиком.")
+    browser = Path(result.stdout.strip())
+    if not browser.is_file():
+        if notify is not None:
+            notify("Скачиваем браузер для DEZIIIGN. При первом запуске это может занять несколько минут.")
+        installed = subprocess.run([str(node), str(cli), "install", "--no-shell", "chromium"],
+                                   env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, creationflags=flags)
+        if installed.returncode or not browser.is_file():
+            raise RuntimeError("Не удалось скачать браузер для DEZIIIGN. Проверьте подключение к интернету "
+                               "и свободное место или установите Chrome либо Edge. Затем повторите настройку.")
+    return str(browser)
+
+
+def bundled_browser_command(resources_dir: Path, profile: Path, *, notify=None) -> list[str]:
+    resources_dir = resources_dir.resolve()
+    node = resources_dir / ("node.exe" if os.name == "nt" else "node")
+    entry = resources_dir / "node_modules/@playwright/mcp/cli.js"
+    if not node.is_file() or not entry.is_file():
+        raise ValueError("В сборке отсутствует браузерный MCP. Распакуйте приложение целиком.")
+    browser = browser_executable() or _managed_browser(
+        node, resources_dir / "node_modules/playwright", profile.parent / "engines", notify)
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return [str(node), str(entry), "--executable-path", str(browser),
+            "--user-data-dir", str(profile), "--no-webmcp"]
+
+
+def run_bundled_browser(resources_dir: Path) -> int:
+    """Run the bundled MCP on the caller's stdio pipes, without a shell or npm."""
+    command = bundled_browser_command(resources_dir, data_directory() / "profile")
+    env = _browser_environment()
     if os.name == "nt":
         return subprocess.run(command, env=env, stdin=sys.stdin, stdout=sys.stdout,
                               stderr=sys.stderr, creationflags=subprocess.CREATE_NO_WINDOW).returncode

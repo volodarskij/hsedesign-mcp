@@ -18,7 +18,8 @@ class DesktopTests(unittest.TestCase):
             config.write_text('# my comment\nmodel = "model-name"\n[mcp_servers.other]\ncommand = "keep"\n'
                               '[mcp_servers.hsedesign]\ncommand = "old"\nenabled = false\n'
                               'disabled_tools = ["search_tags"]\n[mcp_servers.hsedesign.env]\n'
-                              'CUSTOM_PORTFOLIO = "yes"\n', encoding="utf-8")
+                              'CUSTOM_PORTFOLIO = "yes"\n[mcp_servers.hsedesign-browser.env]\n'
+                              'HSEDESIGN_BROWSER_DATA_DIR = "/custom/browser"\n', encoding="utf-8")
             desktop.configure_codex(config, runner)
             first = config.read_bytes()
             desktop.configure_codex(config, runner)
@@ -32,7 +33,10 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(servers["hsedesign"]["env"]["HSEDESIGN_BROWSER_MODE"], "1")
             self.assertEqual(servers["hsedesign-browser"]["command"], str(runner))
             self.assertEqual(servers["hsedesign-browser"]["args"], ["--serve-browser"])
-            self.assertIn("DISPLAY", servers["hsedesign-browser"]["env_vars"])
+            browser = servers["hsedesign-browser"]
+            for name in ("DISPLAY", "PROGRAMFILES", "PROGRAMFILES(X86)", "HSEDESIGN_BROWSER_DATA_DIR"):
+                self.assertIn(name, browser["env_vars"])
+            self.assertEqual(browser["env"]["HSEDESIGN_BROWSER_DATA_DIR"], "/custom/browser")
 
     def test_malformed_config_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -20,7 +20,13 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{tmp}\DEZIIIGN"; Flags: recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{param:ExtractTo|{tmp}\DEZIIIGN}"; Flags: recursesubdirs createallsubdirs
 
 [Run]
-Filename: "{tmp}\DEZIIIGN\DEZIIIGN.exe"; Flags: waituntilterminated
+Filename: "{tmp}\DEZIIIGN\DEZIIIGN.exe"; Flags: waituntilterminated; Check: ShouldLaunchApplication
+
+[Code]
+function ShouldLaunchApplication: Boolean;
+begin
+  Result := ExpandConstant('{param:ExtractTo|}') = '';
+end;

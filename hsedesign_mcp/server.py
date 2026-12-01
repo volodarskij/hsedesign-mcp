@@ -25,7 +25,7 @@ BROWSER_MODE = os.environ.get("HSEDESIGN_BROWSER_MODE") == "1"
 mcp = FastMCP("HSE Design Portfolio", instructions=(
     "Для поиска и композиции используй каталог и visual_guide. Для своих черновиков, загрузки "
     "изображений и сохранения правок работай через интерфейс deziiign.com инструментами "
-    "hsedesign-browser. Если вход истёк, попроси пользователя повторить setup-mcp.py --browser. "
+    "hsedesign-browser. Если вход истёк, попроси пользователя снова войти через ВШЭ в открытом окне DEZIIIGN. "
     "Проверяй изменения в превью."
     if BROWSER_MODE else
     "Для сборки портфолио прочитай visual_guide и изучи материал автора. Используй ссылку на его "

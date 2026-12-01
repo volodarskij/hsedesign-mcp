@@ -19,9 +19,11 @@ import tomlkit
 
 
 PACKAGE_NAME = "hsedesign-portfolio-mcp"
-GUI_ENVIRONMENT = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY",
-                   "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-                   "XDG_CACHE_HOME", "LOCALAPPDATA", "APPDATA", "SYSTEMROOT")
+LEGACY_GUI_ENVIRONMENT = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY",
+                          "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                          "XDG_CACHE_HOME", "LOCALAPPDATA", "APPDATA", "SYSTEMROOT")
+GUI_ENVIRONMENT = (*LEGACY_GUI_ENVIRONMENT, "PROGRAMFILES", "PROGRAMFILES(X86)",
+                   "HSEDESIGN_BROWSER_DATA_DIR")
 
 
 def runtime_for(executable):
@@ -116,7 +118,7 @@ def configure_codex(config, runner):
                 # Migrate desktop-session values persisted by the old CLI installer.
                 # A DISPLAY or DBus address from a previous login may be invalid.
                 if isinstance(entry.get("env"), MutableMapping):
-                    for key in GUI_ENVIRONMENT:
+                    for key in LEGACY_GUI_ENVIRONMENT:
                         entry["env"].pop(key, None)
         updated = tomlkit.dumps(document).encode()
         if original and original.startswith(b"\xef\xbb\xbf"):
@@ -141,10 +143,9 @@ def configure_codex(config, runner):
 
 
 def _self_test(resources):
-    from hsedesign_mcp.browser_setup import bundled_browser_command
-    with tempfile.TemporaryDirectory() as temp:
-        command = bundled_browser_command(resources, Path(temp) / "profile")
-        subprocess.run([*command[:2], "--version"], check=True, timeout=30)
+    node = resources / ("node.exe" if os.name == "nt" else "node")
+    cli = resources / "node_modules" / "@playwright" / "mcp" / "cli.js"
+    subprocess.run([str(node), str(cli), "--version"], check=True, timeout=30)
     print(f"DEZIIIGN {version(PACKAGE_NAME)}: OK")
 
 
@@ -160,7 +161,10 @@ def install_window():
     panel = ttk.Frame(root, padding=22)
     panel.pack(fill="both", expand=True)
     ttk.Label(panel, text="Подключение DEZIIIGN к Codex", font=("TkDefaultFont", 16, "bold")).pack(anchor="w")
-    message = tk.StringVar(value="Откроется браузер. Войдите в DEZIIIGN под своим аккаунтом и вернитесь к этому окну.")
+    message = tk.StringVar(value=(
+        "Для входа нужен интернет. Откроется Chrome, Edge или Chromium в отдельном профиле. "
+        "Если подходящего браузера нет, установщик скачает Chromium автоматически."
+    ))
     ttk.Label(panel, textvariable=message, wraplength=440, justify="left").pack(anchor="w", pady=16)
 
     events = queue.Queue()
@@ -182,9 +186,11 @@ def install_window():
             runner = install_bundle(Path(sys.executable), data_directory().parent / "versions", version(PACKAGE_NAME))
             if not cancelled.is_set():
                 profile = data_directory() / "profile"
-                command = bundled_browser_command(runtime_for(runner), profile)
-                asyncio.run(manual_login(command, desktop_environment(), confirm=confirm,
-                                         notify=lambda text: events.put(("status", text))))
+                def notify(text):
+                    events.put(("status", text))
+                command = bundled_browser_command(runtime_for(runner), profile, notify=notify)
+                if not cancelled.is_set():
+                    asyncio.run(manual_login(command, desktop_environment(), confirm=confirm, notify=notify))
             if not cancelled.is_set():
                 config_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
                 configure_codex(config_home / "config.toml", runner)
@@ -203,14 +209,14 @@ def install_window():
         else:
             busy = True
             button.configure(state="disabled")
-            message.set("Устанавливаем приложение и открываем браузер…")
+            message.set("Устанавливаем приложение и ищем браузер для входа…")
             threading.Thread(target=install, daemon=True).start()
 
     def close():
         if busy:
             cancelled.set()
             confirm_clicked.set()
-            message.set("Закрываем окно браузера…")
+            message.set("Завершаем текущую операцию…")
             button.configure(state="disabled")
         else:
             root.destroy()
